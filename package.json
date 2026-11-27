@@ -1,0 +1,83 @@
+{
+  "name": "@skyrocks/dsh-session-handoff",
+  "version": "0.1.10",
+  "description": "DeepSeek Harness plugin: 把当前会话讨论自动压缩后发送到任意工作区的另一个会话继续执行",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./typert": "./typert.host.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "context.js",
+    "handoff.js",
+    "client.js",
+    "typert.host.js",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "PUBLISHING.md",
+    "docs",
+    "icon.svg",
+    "locale/*.json"
+  ],
+  "engines": {
+    "node": ">=18",
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-gateway",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "react": "^18.2.0",
+    "@deepseek-ai/cordis": "~4.0.5",
+    "@deepseek-ai/schemastery": "~3.18.5",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.1-rc.2"
+  },
+  "author": "skyrocks (https://github.com/skyrocks)",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "session",
+    "handoff",
+    "transfer",
+    "context",
+    "client-plugin"
+  ],
+  "scripts": {
+    "test": "node --test test/context.test.mjs test/handoff.test.mjs test/client.test.mjs",
+    "check": "node test/manifest.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skyrocks/dsh-session-handoff.git"
+  },
+  "homepage": "https://github.com/skyrocks/dsh-session-handoff#readme",
+  "bugs": {
+    "url": "https://github.com/skyrocks/dsh-session-handoff/issues"
+  }
+}

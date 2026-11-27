@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Session handoff">
+  <defs>
+    <linearGradient id="handoff-stack" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b8def"/>
+      <stop offset="1" stop-color="#2f5fb8"/>
+    </linearGradient>
+    <linearGradient id="handoff-source" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9dbcf8"/>
+      <stop offset="1" stop-color="#6f97e8"/>
+    </linearGradient>
+  </defs>
+  <!-- 左边：被带走的讨论 -->
+  <rect x="5" y="17" width="21" height="30" rx="6" fill="none" stroke="url(#handoff-source)" stroke-width="3"/>
+  <path d="M11 27h9M11 34h6" stroke="url(#handoff-source)" stroke-width="3" stroke-linecap="round"/>
+  <!-- 右边：接手的会话 -->
+  <rect x="36" y="13" width="23" height="38" rx="7" fill="url(#handoff-stack)"/>
+  <path d="M43 26h9M43 33h9M43 40h5" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".9"/>
+  <!-- 中间的传递箭头 -->
+  <path d="M24 32h12" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M31 27.5 36 32l-5 4.5" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

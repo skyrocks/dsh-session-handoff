@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session handoff",
+    "description": "Click Send to session under any assistant reply to hand the last 3 turns plus a summary of earlier discussion to a session in any workspace."
+  }
+}

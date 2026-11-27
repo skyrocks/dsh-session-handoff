@@ -1,0 +1,13 @@
+# dsh-session-handoff 插件行：作为 bundle patch 自动注入 profile 组合。
+# 安装后由 `dsh plugin add` 的 reconcile 步骤登记为 profile layer，无需手改用户层。
+# 需要调整时，在 profile 的 cordis.patch.yml 里按 id 覆盖 config：
+#   - id: session-handoff
+#     config:
+#       recentTurns: 3          # 原文保留最近几轮
+#       summaryMaxChars: 1200   # 摘要字数上限
+#       summaryInputChars: 24000 # 送去摘要的原文上限
+#       verbatimMaxChars: 12000 # 最近几轮原文的字数上限
+#       nameNewSessions: true   # 新会话按「来自：<源会话标题>」命名
+- insert:
+    - id: session-handoff
+      name: "@skyrocks/dsh-session-handoff"

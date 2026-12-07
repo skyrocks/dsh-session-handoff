@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+
+// 别把真实运行时写的诊断文件覆盖掉。
+process.env.DSH_HANDOFF_DEBUG = "0";
 import { test } from "node:test";
 
-import { listTargets, listTitles, sendHandoff, titleOf, createTarget } from "../handoff.js";
+import { listTargets, listTitles, modelFor, modelFromEvents, readTurns, sendHandoff, titleOf, createTarget } from "../handoff.js";
 
 const user = (seq, id, text) => ({
   seq,
@@ -272,7 +275,7 @@ test("send 在缺少内容时报错而不是发空消息", async () => {
   assert.equal(calls.prompted.length, 0);
 });
 
-test("摘要失败时降级为原文，不阻塞交接", async () => {
+test("摘要失败时降级为节选，并说明原因", async () => {
   const { services, calls } = makeServices({
     llm: {
       stream() {
@@ -285,10 +288,13 @@ test("摘要失败时降级为原文，不阻塞交接", async () => {
     messageId: "a3",
     target: { kind: "existing", sessionId: "s2" }
   });
-  // 摘要挂了不能假装成功：降级成原文，并按原文标注
+  // 摘要挂了不能假装成功：降级成节选，并说明原因
   assert.equal(result.summarized, false);
-  assert.equal(result.summaryMode, "verbatim");
-  assert.match(calls.prompted[0].content[0].text, /## 更早的讨论（原文节选）/);
+  assert.equal(result.summaryMode, "excerpt");
+  assert.match(result.summaryError, /provider down/);
+  const bundle = calls.prompted[0].content[0].text;
+  assert.match(bundle, /## 更早的讨论（原文节选）/);
+  assert.match(bundle, /没能自动生成摘要/);
 });
 
 test("没有可用模型时只发原文", async () => {
@@ -321,4 +327,147 @@ test("listTitles 在会话服务报错时返回空表而不是抛错", async () 
   });
   const result = await listTitles(services, ["s1"]);
   assert.deepEqual(result.titles, {});
+});
+
+test("readTurns 按轮往回翻页，凑够轮数才停", async () => {
+  const newest = [turnStart(20), user(21, "u2", "最近的问题"), assistant(22, "a2", "最近的回答")];
+  const older = [turnStart(10), user(11, "u1", "更早的问题"), assistant(12, "a1", "更早的回答"), turnEnd(13)];
+  const calls = [];
+  const services = {
+    signal: () => new AbortController().signal,
+    sessionController: {
+      async events(request) {
+        calls.push(request);
+        if (request.beforeSeq === undefined) {
+          return { records: newest.map((event) => ({ event })), hasMore: true };
+        }
+        return { records: older.map((event) => ({ event })), hasMore: false };
+      }
+    }
+  };
+  const result = await readTurns(services, "s1", { turns: 2, pageMessages: 10 });
+  assert.equal(calls.length, 2, "一页不够两轮就要继续往回翻");
+  assert.equal(calls[0].beforeSeq, undefined);
+  assert.equal(calls[1].beforeSeq, 20, "用这一页最旧一条的 seq 往回翻");
+  assert.deepEqual(result.events.map((event) => event.seq), [10, 11, 12, 13, 20, 21, 22]);
+  assert.equal(result.hasMore, false);
+});
+
+test("长历史摘要失败时发尾部节选，并说明原因", async () => {
+  const long = [];
+  for (let index = 0; index < 6; index += 1) {
+    long.push(turnStart(index * 10));
+    long.push(user(index * 10 + 1, `u${index}`, `第 ${index + 1} 轮的问题：${"甲".repeat(40)}`));
+    long.push(assistant(index * 10 + 2, `a${index}`, `第 ${index + 1} 轮的回答：${"乙".repeat(40)}`));
+    long.push(turnEnd(index * 10 + 3));
+  }
+  const { services, calls } = makeServices({
+    sessionController: {
+      async list() {
+        return { items: [{ sessionId: "s2", updatedAt: 1, blank: false, cwd: "/a" }] };
+      },
+      async events() {
+        return { records: long.map((event) => ({ event })), hasMore: false };
+      },
+      async create() {
+        throw new Error("不该建会话");
+      },
+      async prompt(request) {
+        calls.prompted.push(request);
+        return { accepted: true };
+      },
+      async rename() {
+        return { title: "" };
+      }
+    },
+    llm: {
+      stream() {
+        throw new Error("quota exceeded");
+      }
+    }
+  });
+  const result = await sendHandoff(
+    services,
+    { ...CONFIG, recentTurns: 2, summarizeThreshold: 100, summaryMaxChars: 120 },
+    { sourceSessionId: "s2", target: { kind: "existing", sessionId: "s1" } }
+  );
+  assert.equal(result.summarized, false);
+  assert.equal(result.summaryMode, "excerpt");
+  assert.match(result.summaryError, /quota exceeded/);
+  const bundle = calls.prompted[0].content[0].text;
+  assert.match(bundle, /没能自动生成摘要/);
+  // 节选取尾部：早期的轮次被丢掉，最近的一轮更早讨论还在
+  assert.match(bundle, /第 4 轮|第 5 轮/);
+  assert.doesNotMatch(bundle, /第 1 轮的问题/);
+});
+
+test("最后一轮没结束时提醒末尾回复可能不完整", async () => {
+  const events = [
+    turnStart(0),
+    user(1, "u1", "问题一"),
+    assistant(2, "a1", "回答一"),
+    turnEnd(3),
+    turnStart(4),
+    user(5, "u2", "问题二"),
+    assistant(6, "a2", "还在写")
+  ];
+  const { services, calls } = makeServices({
+    sessionController: {
+      async list() {
+        return { items: [{ sessionId: "s2", updatedAt: 1, blank: false, cwd: "/a" }] };
+      },
+      async events() {
+        return { records: events.map((event) => ({ event })), hasMore: false };
+      },
+      async prompt(request) {
+        calls.prompted.push(request);
+        return { accepted: true };
+      }
+    }
+  });
+  const result = await sendHandoff(services, CONFIG, {
+    sourceSessionId: "s2",
+    target: { kind: "existing", sessionId: "s1" }
+  });
+  assert.equal(result.summaryMode, "none", "两轮都算最近，没有更早的部分要摘要");
+  assert.match(calls.prompted[0].content[0].text, /最后这一轮还没结束/);
+});
+
+test("modelFromEvents 从 request/header 读出会话实际用的模型", () => {
+  const events = [
+    { type: "user/message", seq: 1 },
+    { type: "request/header", seq: 2, data: { header: { config: { provider: "opencode-go", model: "deepseek-v4.1-flash" } } } },
+    { type: "request/header", seq: 3, data: { header: { config: { provider: "p2", model: "m2", reasoningEffort: "high" } } } }
+  ];
+  assert.deepEqual(modelFromEvents(events), { provider: "p2", model: "m2", reasoningEffort: "high" });
+  assert.equal(modelFromEvents([{ type: "user/message", seq: 1 }]), undefined);
+  // 优先用日志，其次 agents，最后默认模型
+  const services = {
+    agents: { get: () => ({ model: { current: () => ({ provider: "agent", model: "m" }) } }) },
+    agentDefaultModel: { currentSelection: () => ({ provider: "default", model: "d" }) }
+  };
+  assert.deepEqual(modelFor(services, "s1", events), { provider: "p2", model: "m2", reasoningEffort: "high" });
+  assert.deepEqual(modelFor(services, "s1", []), { provider: "agent", model: "m" });
+  assert.deepEqual(modelFor({ agentDefaultModel: services.agentDefaultModel }, "s1", []), { provider: "default", model: "d" });
+});
+
+test("拿不到 llm 服务时说明原因，不发碎片", async () => {
+  const long = [];
+  for (let index = 0; index < 4; index += 1) {
+    long.push(turnStart(index * 10), user(index * 10 + 1, `u${index}`, `问题 ${index}：${"甲".repeat(50)}`), assistant(index * 10 + 2, `a${index}`, `回答 ${index}：${"乙".repeat(50)}`), turnEnd(index * 10 + 3));
+  }
+  const { services, calls } = makeServices({
+    llm: undefined,
+    sessionController: {
+      async list() { return { items: [{ sessionId: "s2", updatedAt: 1, blank: false, cwd: "/a" }] }; },
+      async events() { return { records: long.map((event) => ({ event })), hasMore: false }; },
+      async prompt(request) { calls.prompted.push(request); return { accepted: true }; }
+    }
+  });
+  const result = await sendHandoff(services, { ...CONFIG, recentTurns: 1, summarizeThreshold: 50 }, {
+    sourceSessionId: "s2",
+    target: { kind: "existing", sessionId: "s1" }
+  });
+  assert.equal(result.summaryMode, "excerpt");
+  assert.match(result.summaryError, /llm 服务没接上/);
 });

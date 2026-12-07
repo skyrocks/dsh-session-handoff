@@ -23,6 +23,42 @@ left behind. The target gets a discussion, not a log.
 2. The picker shows **New session** (with a workspace selector) and every session grouped **by workspace**.
 3. Click one. The plugin sends, then opens the target session — which does **not** start working: it restates the task for you to confirm first.
 
+## Context quality (0.2.1)
+
+What gets sent is **the last 3 turns verbatim** plus **a summary of the earlier discussion**. Before 0.2.1 that part drifted:
+
+- the window was counted in messages (60), and one tool call costs several messages, so it covered only a turn or two;
+- the summary input was truncated from the **head**, dropping the decisions just made;
+- when the model produced no summary, the truncated text was sent labelled as a summary.
+
+Now it pages backwards by turn (covering the 12 turns before the recent ones, up to 6 pages), takes the **tail**
+8000 characters as summary input, asks for a fixed four-part summary, and labels a fallback as an excerpt with
+its reason. An unfinished last turn is called out in the bundle.
+
+## Handing work over in conversation (0.2.0)
+
+Besides the button, you can simply ask the model to hand a job to another session. That uses four tools:
+
+| Tool | What it does |
+| --- | --- |
+| `handoff_targets` | Lists sessions across all workspaces (index, title, idle/running, last activity) |
+| `handoff_send` | Delivers a **self-contained task description** to a target: unique title match, explicit sessionId, or a new session |
+| `handoff_wait` | Waits for a reply; 45 s by default, a timeout is not a failure and can be resumed |
+| `handoff_jobs` | Lists the jobs handed out from this session and their status |
+
+Unlike the button, **tools send the task only, never the history**. The model distils the current
+discussion into "what, scope, constraints, acceptance criteria" and the target starts working
+immediately instead of restating it first.
+
+A new session (`kind: "new"`) lands in **the current workspace** by default; pass `workspaceId` to
+pick another one.
+
+Matching is literal: a single hit sends, several hits only list candidates, and no hit returns the
+five closest titles without sending anything. Pass `sessionId` to be exact.
+
+Job records live in `$DSH_HOME/session-handoff/jobs.json`; `handoff_wait` uses them as the baseline
+so an old reply is never reported as the new result.
+
 ## Behaviour
 
 | Case | Result |

@@ -40,8 +40,9 @@ export function readUtterance(event) {
     const message = event.data?.message ?? {};
     const text = partsText(message.content);
     if (text.length === 0) return null;
-    if (event.data?.interrupted === true && text.length === 0) return null;
-    return { role: "assistant", text };
+    // 被用户中断的回复只有半句，带上标记：带去交接时照用，但「等回复」不能
+    // 把半句话当成结论。
+    return { role: "assistant", text, interrupted: event.data?.interrupted === true };
   }
   return null;
 }
@@ -55,6 +56,17 @@ export function messageIdOf(event) {
 }
 
 /** 把正文压到不超过 maxChars，尽量在换行处截断。 */
+/** 从**尾部**截断：保留最近的讨论，宁可丢开头也不丢结论。 */
+export function clampTail(text, maxChars) {
+  if (typeof text !== "string") return "";
+  if (maxChars <= 0 || text.length <= maxChars) return text;
+  const tailPart = text.slice(-maxChars);
+  const cut = tailPart.indexOf("\n");
+  // 不要从半个词中间切开：第一个换行来得太早就在换行后开始。
+  const body = cut !== -1 && cut < maxChars * 0.4 ? tailPart.slice(cut + 1) : tailPart;
+  return `（更早的部分已省略）\n${body.trimStart()}`;
+}
+
 export function clamp(text, maxChars) {
   if (typeof text !== "string") return "";
   if (maxChars <= 0 || text.length <= maxChars) return text;
@@ -115,11 +127,16 @@ export function splitConversation(events, options = {}) {
     else historyLines.push(line);
   }
 
+  // 最后一轮还没写 turn/end：说明这条回复可能还在生成，不能当完整结论用。
+  const lastEnd = upto.reduce((max, event) => (event.type === "turn/end" ? Math.max(max, event.seq) : max), Number.NEGATIVE_INFINITY);
+  const openTurn = upto.some((event) => event.type === "assistant/message" && event.seq > lastEnd);
+
   return {
     cutSeq,
     found,
     totalTurns,
     recentTurns: Math.min(recentTurns, totalTurns),
+    openTurn,
     recentText: clamp(recentLines.join("\n\n"), verbatimMaxChars),
     historyText: historyLines.join("\n\n")
   };
@@ -131,13 +148,14 @@ export const HANDOFF_INSTRUCTION =
   "你打算怎么开始。复述完就停下，等我的进一步指示；不要在这条回复里开始执行。";
 
 /** 拼出最终发给目标会话的那条消息。 */
-export function composeBundle({ sourceTitle, summary, recentText, summaryIsRaw = false, truncated = false }) {
+export function composeBundle({ sourceTitle, summary, summaryNote = "", recentText, summaryIsRaw = false, truncated = false }) {
   const sections = [];
   const from = typeof sourceTitle === "string" && sourceTitle.trim().length > 0 ? sourceTitle.trim() : "另一个会话";
   sections.push(`以下是「${from}」里的讨论，作为你接下来工作的上下文。`);
   if (typeof summary === "string" && summary.trim().length > 0) {
     const label = summaryIsRaw ? "## 更早的讨论（原文节选）" : "## 更早的讨论摘要";
-    sections.push(`${label}\n${summary.trim()}`);
+    const note = typeof summaryNote === "string" && summaryNote.trim().length > 0 ? `\n${summaryNote.trim()}` : "";
+    sections.push(`${label}${note}\n${summary.trim()}`);
   }
   if (truncated === true) {
     sections.push("（更早的对话还有未包含的部分；需要细节就去问用户。）");
@@ -149,7 +167,32 @@ export function composeBundle({ sourceTitle, summary, recentText, summaryIsRaw =
   return sections.join("\n\n");
 }
 
+/**
+ * 工具派单的指令：这一条是「去干活」。
+ *
+ * 按钮那条（HANDOFF_INSTRUCTION）带走整段讨论、要求先复述再等指示；工具这条只带
+ * 一段任务描述，目标是让对方直接接手，所以语义相反——不重述、不反问、做完给结论。
+ */
+export const EXECUTE_INSTRUCTION =
+  "这是从另一个会话派过来的任务。原始讨论没有一起带过来，但任务描述本身是自包含的：" +
+  "需要你自己去看代码、日志和数据来补齐细节。" +
+  "请直接开始处理，不要复述任务，也不要反问『你具体指哪个』；" +
+  "只有任务里确实缺了无法从仓库推断的关键信息时才提问。" +
+  "做完用几句话交代：改了什么、结果如何、还有什么没做。";
+
+/** 拼出工具派单发给目标会话的那条消息：只有任务，没有历史。 */
+export function composeTaskMessage({ task, sourceTitle }) {
+  const from = typeof sourceTitle === "string" && sourceTitle.trim().length > 0 ? sourceTitle.trim() : "另一个会话";
+  return [`（这条任务来自另一个会话：「${from}」）`, EXECUTE_INSTRUCTION, `## 任务\n\n${String(task ?? "").trim()}`].join(
+    "\n\n"
+  );
+}
+
 /** 摘要请求的提示词。 */
 export const SUMMARY_SYSTEM_PROMPT =
-  "你是对话整理助手。把用户提供的讨论压缩成要点摘要，保留：用户的目标与约束、已确认的结论与决定、" +
-  "已经做过的改动、仍未解决的问题。用第三人称陈述，不要寒暄，不要编造没出现过的内容。控制在 800 字以内。";
+  "你在做会话交接：把一段对话整理成摘要，交给另一个会话接着干活。按下面四段输出，" +
+  "每段用短句要点，不要寒暄，不要编造没出现过的事实，控制在 800 字以内：\n" +
+  "## 目标\n用户想要什么、有哪些约束。\n" +
+  "## 已确定的决定\n已经拍板的方案、取舍和理由。\n" +
+  "## 现状\n已经做了什么、结果如何、哪些结论是验证过的。\n" +
+  "## 未决问题\n还没定的事、已知的坑、下一步该先做什么。";

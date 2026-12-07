@@ -10,6 +10,8 @@ import z from "@deepseek-ai/schemastery";
 import { TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 
 import { createTarget, listTargets, listTitles, sendHandoff } from "./handoff.js";
+import { createJobStore } from "./jobs.js";
+import { attachTools } from "./tools.js";
 
 const DEFAULT_RECENT_TURNS = 3;
 const DEFAULT_SUMMARY_MAX_CHARS = 1200;
@@ -17,6 +19,8 @@ const DEFAULT_SUMMARY_INPUT_CHARS = 8000;
 const DEFAULT_WINDOW_MESSAGES = 60;
 const DEFAULT_SUMMARIZE_THRESHOLD = 1200;
 const DEFAULT_VERBATIM_MAX_CHARS = 12000;
+const DEFAULT_SUMMARY_TURNS = 12;
+const DEFAULT_MAX_PAGES = 6;
 
 export const Config = z.object({
   /** 原文保留最近几轮。 */
@@ -27,6 +31,10 @@ export const Config = z.object({
   summaryInputChars: z.natural().min(1000).default(DEFAULT_SUMMARY_INPUT_CHARS),
   /** 只读源会话尾部的多少条消息（不再重放整份日志）。 */
   windowMessages: z.natural().min(10).default(DEFAULT_WINDOW_MESSAGES),
+  /** 摘要要覆盖最近几轮之前的多少轮讨论（按轮数往回读，不是按消息数）。 */
+  summaryTurns: z.natural().min(2).default(DEFAULT_SUMMARY_TURNS),
+  /** 往回翻页的上限，防止在超长会话上一直读。 */
+  maxPages: z.natural().min(1).default(DEFAULT_MAX_PAGES),
   /** 更早的原文超过这个长度才调模型压缩，短则原样带上。 */
   summarizeThreshold: z.natural().min(200).default(DEFAULT_SUMMARIZE_THRESHOLD),
   /** 最近几轮原文的字数上限。 */
@@ -45,6 +53,41 @@ export class SessionHandoff extends TypertRemoteService {
   constructor(ctx, config) {
     super(ctx, "sessionHandoff");
     this.config = config ?? {};
+    this.jobs = createJobStore(undefined, ctx.logger);
+    this.optional = {};
+    this.trackOptional("llm");
+    this.trackOptional("agentDefaultModel");
+    this.registerTools();
+  }
+
+  /**
+   * 注册对话里的四个工具。
+   *
+   * 刻意不把 "tools" 写进 static inject：服务缺失时那样会让整个插件不激活，按钮一起
+   * 消失。真正的注册逻辑在 tools.js 的 attachTools，它自己吃掉所有异常。
+   */
+  registerTools() {
+    attachTools(this.ctx, {
+      services: () => this.services(),
+      config: this.config,
+      jobs: this.jobs
+    });
+  }
+
+  /**
+   * 可选服务：llm / agentDefaultModel 只影响摘要，缺了也要照常工作。
+   *
+   * `ctx.get` 对没 inject 的服务不一定拿得到，用一次性的 inject 回调把
+   * 「准备好了的那个上下文」记下来，比在注入列表里硬等更稳。
+   */
+  trackOptional(name) {
+    try {
+      this.ctx.inject([name], (scoped) => {
+        this.optional[name] = scoped[name];
+      });
+    } catch (error) {
+      this.ctx.logger?.warn?.(`session-handoff: 可选服务 ${name} 接入失败：${String(error)}`);
+    }
   }
 
   /** 每次调用现取服务：组合可能比插件更晚就绪。 */
@@ -53,9 +96,9 @@ export class SessionHandoff extends TypertRemoteService {
       sessionController: this.ctx.get("sessionController"),
       workspaceRegistry: this.ctx.get("workspaceRegistry"),
       sessionQuery: this.ctx.get("sessionQuery"),
-      llm: this.ctx.get("llm"),
+      llm: this.optional.llm ?? this.ctx.get("llm"),
       agents: this.ctx.get("agents"),
-      agentDefaultModel: this.ctx.get("agentDefaultModel"),
+      agentDefaultModel: this.optional.agentDefaultModel ?? this.ctx.get("agentDefaultModel"),
       logger: this.ctx.logger,
       signal: () => new AbortController().signal
     };

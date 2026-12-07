@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+
+// 别把真实运行时写的诊断文件覆盖掉。
+process.env.DSH_HANDOFF_DEBUG = "0";
 import { test } from "node:test";
 
 import {
   clamp,
+  clampTail,
   composeBundle,
   messageIdOf,
   partsText,
@@ -111,4 +115,33 @@ test("composeBundle 只有原文时不出现空摘要段", () => {
   const body = composeBundle({ sourceTitle: "x", summary: "", recentText: "R" });
   assert.doesNotMatch(body, /更早的讨论摘要/);
   assert.match(body, /请先不要动手/);
+});
+
+test("clampTail 保留最近的文字，并标注开头已省略", () => {
+  const text = ["很早之前：第一句", "中间：第二句", "刚刚：最后一句"].join("\n");
+  const cut = clampTail(text, 20);
+  assert.match(cut, /最后一句/);
+  assert.match(cut, /更早的部分已省略/);
+  assert.doesNotMatch(cut, /第一句/);
+  // 放得下就原样返回
+  assert.equal(clampTail(text, 1000), text);
+});
+
+test("composeBundle 会带上摘要说明", () => {
+  const bundle = composeBundle({
+    sourceTitle: "源",
+    summary: "节选内容",
+    summaryNote: "（没能自动生成摘要：超时）",
+    recentText: "用户：继续",
+    summaryIsRaw: true
+  });
+  assert.match(bundle, /## 更早的讨论（原文节选）\n（没能自动生成摘要：超时）/);
+  assert.match(bundle, /## 最近的对话/);
+});
+
+test("splitConversation 能看出最后一轮还没结束", () => {
+  const open = [turnStart(0), user(1, "u1", "问题"), assistant(2, "a1", "答到一半")];
+  assert.equal(splitConversation(open, { recentTurns: 1 }).openTurn, true);
+  const closed = [...open, turnEnd(3)];
+  assert.equal(splitConversation(closed, { recentTurns: 1 }).openTurn, false);
 });

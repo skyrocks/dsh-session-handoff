@@ -1,6 +1,6 @@
 {
   "name": "@skyrocks/dsh-session-handoff",
-  "version": "0.1.10",
+  "version": "0.2.2",
   "description": "DeepSeek Harness plugin: 把当前会话讨论自动压缩后发送到任意工作区的另一个会话继续执行",
   "license": "MIT",
   "type": "module",
@@ -15,6 +15,8 @@
   },
   "files": [
     "index.js",
+    "tools.js",
+    "jobs.js",
     "context.js",
     "handoff.js",
     "client.js",
@@ -66,7 +68,7 @@
     "client-plugin"
   ],
   "scripts": {
-    "test": "node --test test/context.test.mjs test/handoff.test.mjs test/client.test.mjs",
+    "test": "node --test test/context.test.mjs test/handoff.test.mjs test/tools.test.mjs test/client.test.mjs",
     "check": "node test/manifest.mjs"
   },
   "publishConfig": {

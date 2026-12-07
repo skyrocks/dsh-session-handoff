@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const NS = "session-handoff";
-    const BUILD = "0.1.10";
+    const BUILD = "0.2.2";
     const PACKAGE = "@skyrocks/dsh-session-handoff";
     const PER_GROUP_LIMIT = 60;
 
@@ -98,6 +98,7 @@ window.__ModuleLoader__.load({
         sentTo: "已发送到「{title}」",
         sentQueued: "已发送到「{title}」，排队等它这轮跑完",
         sentNew: "已在新会话里开始",
+        excerptNote: "（摘要没生成出来：{why}；已改发较早对话的节选）",
         open: "打开会话",
         dismiss: "知道了",
         failed: "发送失败",
@@ -135,6 +136,7 @@ window.__ModuleLoader__.load({
         sentTo: "Sent to \"{title}\"",
         sentQueued: "Sent to \"{title}\"; it will run after the current turn",
         sentNew: "Started a new session",
+        excerptNote: "(summary failed: {why}; sent an excerpt instead)",
         open: "Open session",
         dismiss: "Dismiss",
         failed: "Send failed",
@@ -605,7 +607,13 @@ window.__ModuleLoader__.load({
               ? tr("sentQueued", { title: label })
               : tr("sentTo", { title: label });
         const spent = typeof result?.timings?.total === "number" ? result.timings.total : 0;
-        const withTime = spent > 3000 ? `${baseText}（${(spent / 1000).toFixed(1)}s）` : baseText;
+        // 摘要没生成出来时要说出来，否则用户只会看到「带过去的总结不对」。
+        const degraded =
+          result?.summaryMode === "excerpt"
+            ? ` ${tr("excerptNote", { why: result.summaryError ?? "-" })}`
+            : "";
+        const plain = `${baseText}${degraded}`;
+        const withTime = spent > 3000 ? `${plain}（${(spent / 1000).toFixed(1)}s）` : plain;
         showToast({ text: withTime, sessionId: result.sessionId });
         const focused = await focusSession(result.sessionId);
         if (!focused) showToast({ text: `${withTime}（${tr("openManually")}）`, sessionId: result.sessionId });

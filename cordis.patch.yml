@@ -5,7 +5,11 @@
 #     config:
 #       recentTurns: 3          # 原文保留最近几轮
 #       summaryMaxChars: 1200   # 摘要字数上限
-#       summaryInputChars: 24000 # 送去摘要的原文上限
+#       summaryInputChars: 8000  # 送去摘要的原文上限
+#       windowMessages: 60      # 每页读多少条消息（分页单位）
+#       summaryTurns: 12        # 摘要要覆盖最近几轮之前的多少轮
+#       maxPages: 6             # 最多往回翻几页
+#       summarizeThreshold: 1200 # 更早原文超过这个长度才调模型
 #       verbatimMaxChars: 12000 # 最近几轮原文的字数上限
 #       nameNewSessions: true   # 新会话按「来自：<源会话标题>」命名
 - insert:
